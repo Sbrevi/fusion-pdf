@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fusionner des PDF</title>
+  <!-- Bibliothèque pdf-lib : lecture, copie et écriture de PDF dans le navigateur -->
+  <script src="pdf-lib.min.js"></script>
+  <style>
+    /* ---------- Variables de thème (couleurs neutres + un accent) ---------- */
+    :root {
+      --bg: #f4f5f7;
+      --card: #ffffff;
+      --text: #1f2933;
+      --muted: #6b7280;
+      --border: #d9dde3;
+      --accent: #009999;
+      --accent-dark: #007a7a;
+      --danger: #c0392b;
+      --warn: #b7791f;
+      --ok: #2f855a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container { max-width: 760px; margin: 0 auto; padding: 24px 16px; }
+    header h1 { margin: 0 0 4px; font-size: 1.6rem; }
+    header p { margin: 0 0 20px; color: var(--muted); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    /* ---------- Zone de dépôt ---------- */
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: 12px;
+      padding: 32px 16px;
+      text-align: center;
+      transition: 0.2s;
+      cursor: pointer;
+    }
+    .dropzone.over { border-color: var(--accent); background: #e6f7f7; }
+    .dropzone p { margin: 8px 0; color: var(--muted); }
+    /* ---------- Boutons ---------- */
+    button {
+      font: inherit;
+      cursor: pointer;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #fff;
+      padding: 8px 14px;
+      color: var(--text);
+    }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-dark); border-color: var(--accent-dark); }
+    .btn-danger:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+    .btn-icon { padding: 6px 10px; }
+    /* ---------- Liste des fichiers ---------- */
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .toolbar .info { color: var(--muted); font-size: 0.9rem; }
+    #fileList { list-style: none; margin: 0; padding: 0; }
+    #fileList li {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 8px;
+      background: #fff;
+    }
+    #fileList li.dragging { opacity: 0.4; }
+    #fileList li.drop-target { border-color: var(--accent); box-shadow: inset 0 2px 0 var(--accent); }
+    .handle { cursor: grab; color: var(--muted); user-select: none; font-size: 1.2rem; }
+    .meta { flex: 1; min-width: 0; }
+    .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sub { font-size: 0.85rem; color: var(--muted); }
+    .sub.err { color: var(--danger); }
+    .sub.warn { color: var(--warn); }
+    .actions { display: flex; gap: 4px; }
+    .empty { text-align: center; color: var(--muted); padding: 16px; }
+    /* ---------- Messages ---------- */
+    .msg { padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; font-size: 0.95rem; }
+    .msg.error { background: #fdecea; color: var(--danger); }
+    .msg.warning { background: #fdf6e3; color: var(--warn); }
+    .msg.success { background: #e6f4ec; color: var(--ok); }
+    /* ---------- Progression ---------- */
+    .progress { height: 10px; background: var(--border); border-radius: 6px; overflow: hidden; margin-top: 12px; }
+    .progress div { height: 100%; width: 0; background: var(--accent); transition: width 0.2s; }
+    .footer-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .footer-actions .btn-primary { flex: 1; padding: 12px; font-size: 1rem; }
+    .hidden { display: none !important; }
+    footer { font-size: 0.8rem; color: var(--muted); text-align: center; margin-top: 24px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Fusionner des PDF</h1>
+      <p>Assemblez plusieurs PDF en un seul, directement dans votre navigateur.</p>
+    </header>
+    <!-- Zone des messages (erreurs, avertissements, succès) -->
+    <div id="messages"></div>
+    <!-- Zone de dépôt et sélection de fichiers -->
+    <section class="card">
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Zone de dépôt de fichiers PDF">
+        <strong>Glissez-déposez vos fichiers PDF ici</strong>
+        <p>ou</p>
+        <button type="button" id="pickBtn">Choisir des fichiers</button>
+        <input type="file" id="fileInput" accept="application/pdf,.pdf" multiple hidden>
+      </div>
+    </section>
+    <!-- Liste des fichiers et actions -->
+    <section class="card">
+      <div class="toolbar">
+        <span class="info" id="summary">Aucun fichier</span>
+        <button type="button" id="clearBtn" class="btn-danger" disabled>Tout effacer</button>
+      </div>
+      <ul id="fileList"></ul>
+      <div id="emptyState" class="empty">Aucun fichier ajouté pour le moment.</div>
+      <div class="footer-actions">
+        <button type="button" id="mergeBtn" class="btn-primary" disabled>Fusionner</button>
+      </div>
+      <!-- Indicateur de progression pendant le traitement -->
+      <div id="progressWrap" class="progress hidden"><div id="progressBar"></div></div>
+      <p id="progressText" class="sub hidden" style="margin-top: 6px;"></p>
+    </section>
+    <footer>Vos fichiers ne quittent jamais votre appareil.</footer>
+  </div>
+  <script>
+    // ---------- Constantes ----------
+    const MAX_SIZE_WARN = 50 * 1024 * 1024; // Seuil d'avertissement : 50 Mo
+    // ---------- Éléments du DOM ----------
+    const dropzone = document.getElementById('dropzone');
+    const fileInput = document.getElementById('fileInput');
+    const pickBtn = document.getElementById('pickBtn');
+    const fileList = document.getElementById('fileList');
+    const emptyState = document.getElementById('emptyState');
+    const summary = document.getElementById('summary');
+    const clearBtn = document.getElementById('clearBtn');
+    const mergeBtn = document.getElementById('mergeBtn');
+    const progressWrap = document.getElementById('progressWrap');
+    const progressBar = document.getElementById('progressBar');
+    const progressText = document.getElementById('progressText');
+    const messages = document.getElementById('messages');
+    // ---------- État de l'application ----------
+    // Chaque entrée : { id, file, name, size, pages, error, warning }
+    let files = [];
+    let nextId = 1;
+    let busy = false; // vrai pendant l'analyse ou la fusion
+    // ---------- Utilitaires ----------
+    // Convertit une taille en octets vers un format lisible
+    function formatSize(bytes) {
+      if (bytes < 1024) return bytes + ' o';
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' Ko';
+      return (bytes / (1024 * 1024)).toFixed(2) + ' Mo';
+    }
+    // Échappe le texte avant insertion en HTML (protection contre les noms de fichiers piégés)
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+    // Affiche un message temporaire (disparaît après 6 secondes)
+    function showMessage(text, type = 'error') {
+      const div = document.createElement('div');
+      div.className = 'msg ' + type;
+      div.textContent = text;
+      messages.appendChild(div);
+      setTimeout(() => div.remove(), 6000);
+    }
+    // Vérifie que le fichier est bien un PDF (type MIME ou extension)
+    function isPdf(file) {
+      return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    }
+    // ---------- Analyse et ajout de fichiers ----------
+    // Lit un fichier et compte ses pages. Renvoie une entrée avec une erreur si le fichier est refusé.
+    async function analyseFile(file) {
+      const entry = {
+        id: nextId++,
+        file,
+        name: file.name,
+        size: file.size,
+        pages: null,
+        error: null,
+        warning: null
+      };
+      if (!isPdf(file)) {
+        entry.error = "Ce fichier n'est pas un PDF.";
+        return entry;
+      }
+      if (file.size > MAX_SIZE_WARN) {
+        entry.warning = 'Fichier volumineux (plus de 50 Mo) : la fusion peut être lente.';
+      }
+      try {
+        const bytes = await file.arrayBuffer();
+        // Sans option particulière, pdf-lib refuse les PDF chiffrés : on le détecte ici
+        const doc = await PDFLib.PDFDocument.load(bytes);
+        entry.pages = doc.getPageCount();
+      } catch (err) {
+        const msg = String((err && err.message) || err);
+        if (/encrypt/i.test(msg)) {
+          entry.error = "PDF protégé par mot de passe : déverrouillez-le avant de l'ajouter.";
+        } else {
+          entry.error = 'Fichier PDF invalide ou endommagé.';
+        }
+      }
+      return entry;
+    }
+    // Ajoute une liste de fichiers (issue du sélecteur ou du glisser-déposer)
+    async function addFiles(fileListLike) {
+      const selected = Array.from(fileListLike);
+      if (selected.length === 0) return;
+      // On ignore les doublons (même nom, taille et date de modification)
+      const newFiles = selected.filter(f => !files.some(e =>
+        e.name === f.name && e.size === f.size && e.file.lastModified === f.lastModified
+      ));
+      if (newFiles.length < selected.length) {
+        showMessage('Certains fichiers étaient déjà dans la liste et ont été ignorés.', 'warning');
+      }
+      setBusy(true, 'Analyse des fichiers…');
+      for (const f of newFiles) {
+        const entry = await analyseFile(f);
+        files.push(entry);
+        if (entry.error) showMessage(`${f.name} : ${entry.error}`, 'error');
+        if (entry.warning) showMessage(`${f.name} : ${entry.warning}`, 'warning');
+        render();
+      }
+      setBusy(false);
+    }
+    // ---------- Affichage ----------
+    // Reconstruit la liste à partir de l'état "files"
+    function render() {
+      fileList.innerHTML = '';
+      files.forEach((entry, index) => {
+        const li = document.createElement('li');
+        li.draggable = true;
+        li.dataset.index = index;
+        // Texte secondaire : taille et pages, ou message d'erreur / avertissement
+        const pagesTxt = entry.pages !== null ? `${entry.pages} page(s)` : 'pages inconnues';
+        let subClass = 'sub';
+        let subTxt = `${formatSize(entry.size)} · ${pagesTxt}`;
+        if (entry.error) {
+          subClass += ' err';
+          subTxt = entry.error;
+        } else if (entry.warning) {
+          subClass += ' warn';
+          subTxt += ' · ' + entry.warning;
+        }
+        li.innerHTML = `
+          <span class="handle" title="Glisser pour réordonner">⋮⋮</span>
+          <div class="meta">
+            <div class="name" title="${escapeHtml(entry.name)}">${index + 1}. ${escapeHtml(entry.name)}</div>
+            <div class="${subClass}">${escapeHtml(subTxt)}</div>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn-icon" data-action="up" title="Monter" ${index === 0 ? 'disabled' : ''}>↑</button>
+            <button type="button" class="btn-icon" data-action="down" title="Descendre" ${index === files.length - 1 ? 'disabled' : ''}>↓</button>
+            <button type="button" class="btn-icon btn-danger" data-action="remove" title="Supprimer">✕</button>
+          </div>`;
+        fileList.appendChild(li);
+      });
+      emptyState.classList.toggle('hidden', files.length > 0);
+      const validCount = files.filter(f => !f.error).length;
+      summary.textContent = files.length === 0
+        ? 'Aucun fichier'
+        : `${files.length} fichier(s) · ${validCount} valide(s)`;
+      clearBtn.disabled = busy || files.length === 0;
+      updateMergeButton();
+    }
+    // Le bouton Fusionner n'est actif que s'il y a au moins 2 PDF valides et qu'aucun traitement n'est en cours
+    function updateMergeButton() {
+      const validCount = files.filter(f => !f.error).length;
+      mergeBtn.disabled = busy || validCount < 2;
+    }
+    // Active ou désactive l'interface pendant un traitement, et affiche la progression
+    function setBusy(isBusy, label = '') {
+      busy = isBusy;
+      pickBtn.disabled = isBusy;
+      if (isBusy) {
+        progressWrap.classList.remove('hidden');
+        progressText.classList.remove('hidden');
+        progressText.textContent = label;
+        progressBar.style.width = '0%';
+        mergeBtn.disabled = true;
+        clearBtn.disabled = true;
+      } else {
+        progressWrap.classList.add('hidden');
+        progressText.classList.add('hidden');
+        render();
+      }
+    }
+    // ---------- Actions sur la liste : monter, descendre, supprimer ----------
+    fileList.addEventListener('click', e => {
+      const btn = e.target.closest('button[data-action]');
+      if (!btn || busy) return;
+      const index = Number(btn.closest('li').dataset.index);
+      const action = btn.dataset.action;
+      if (action === 'remove') {
+        files.splice(index, 1);
+      } else if (action === 'up' && index > 0) {
+        [files[index - 1], files[index]] = [files[index], files[index - 1]];
+      } else if (action === 'down' && index < files.length - 1) {
+        [files[index + 1], files[index]] = [files[index], files[index + 1]];
+      }
+      render();
+    });
+    // ---------- Réorganisation par glisser-déposer dans la liste ----------
+    let dragIndex = null; // index de l'élément en cours de déplacement
+    fileList.addEventListener('dragstart', e => {
+      const li = e.target.closest('li');
+      if (!li || busy) return;
+      dragIndex = Number(li.dataset.index);
+      li.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', 'reorder'); // requis par certains navigateurs
+    });
+    fileList.addEventListener('dragover', e => {
+      if (dragIndex === null) return;
+      e.preventDefault();
+      const li = e.target.closest('li');
+      document.querySelectorAll('#fileList li').forEach(x => x.classList.remove('drop-target'));
+      if (li) li.classList.add('drop-target');
+    });
+    fileList.addEventListener('drop', e => {
+      if (dragIndex === null) return;
+      e.preventDefault();
+      const li = e.target.closest('li');
+      if (li) {
+        const targetIndex = Number(li.dataset.index);
+        const [moved] = files.splice(dragIndex, 1);
+        files.splice(targetIndex, 0, moved);
+      }
+      dragIndex = null;
+      render();
+    });
+    fileList.addEventListener('dragend', () => {
+      dragIndex = null;
+      render();
+    });
+    // ---------- Zone de dépôt et sélection de fichiers ----------
+    pickBtn.addEventListener('click', () => fileInput.click());
+    // Clic n'importe où dans la zone (sauf sur le bouton, déjà géré)
+    dropzone.addEventListener('click', e => {
+      if (e.target !== pickBtn) fileInput.click();
+    });
+    // Accessibilité : ouverture au clavier (Entrée ou Espace)
+    dropzone.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        fileInput.click();
+      }
+    });
+    fileInput.addEventListener('change', () => {
+      addFiles(fileInput.files);
+      fileInput.value = ''; // permet de re-sélectionner le même fichier ensuite
+    });
+    dropzone.addEventListener('dragover', e => {
+      if (dragIndex !== null) return; // ignore le déplacement interne de la liste
+      e.preventDefault();
+      dropzone.classList.add('over');
+    });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('over'));
+    dropzone.addEventListener('drop', e => {
+      if (dragIndex !== null) return;
+      e.preventDefault();
+      dropzone.classList.remove('over');
+      addFiles(e.dataTransfer.files);
+    });
+    // Empêche le navigateur d'ouvrir un PDF déposé en dehors de la zone
+    window.addEventListener('dragover', e => e.preventDefault());
+    window.addEventListener('drop', e => e.preventDefault());
+    // ---------- Tout effacer ----------
+    clearBtn.addEventListener('click', () => {
+      if (files.length === 0 || busy) return;
+      if (!confirm('Supprimer tous les fichiers de la liste ?')) return;
+      files = [];
+      render();
+    });
+    // ---------- Fusion ----------
+    mergeBtn.addEventListener('click', mergeFiles);
+    async function mergeFiles() {
+      // On ne fusionne que les fichiers valides, dans l'ordre affiché
+      const valid = files.filter(f => !f.error);
+      if (valid.length < 2) return;
+      setBusy(true, 'Préparation de la fusion…');
+      try {
+        const merged = await PDFLib.PDFDocument.create();
+        for (let i = 0; i < valid.length; i++) {
+          const entry = valid[i];
+          progressText.textContent = `Ajout de ${entry.name} (${i + 1}/${valid.length})`;
+          progressBar.style.width = (i / valid.length * 100) + '%';
+          await new Promise(r => setTimeout(r, 0)); // laisse le navigateur rafraîchir l'affichage
+          const bytes = await entry.file.arrayBuffer();
+          const src = await PDFLib.PDFDocument.load(bytes);
+          const pages = await merged.copyPages(src, src.getPageIndices());
+          pages.forEach(p => merged.addPage(p));
+        }
+        progressBar.style.width = '100%';
+        progressText.textContent = 'Génération du fichier…';
+        await new Promise(r => setTimeout(r, 0));
+        const pdfBytes = await merged.save();
+        downloadBlob(new Blob([pdfBytes], { type: 'application/pdf' }), 'fusion.pdf');
+        showMessage(`Fusion terminée : ${merged.getPageCount()} pages.`, 'success');
+      } catch (err) {
+        console.error(err);
+        showMessage('Une erreur est survenue pendant la fusion. Vérifiez vos fichiers et réessayez.', 'error');
+      } finally {
+        setBusy(false);
+      }
+    }
+    // Déclenche le téléchargement d'un fichier généré dans le navigateur
+    function downloadBlob(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    // ---------- Initialisation ----------
+    render();
+  </script>
+</body>
+</html>
